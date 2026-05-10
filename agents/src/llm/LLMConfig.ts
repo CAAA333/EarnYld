@@ -1,7 +1,7 @@
 // Mutable singleton — both LLMClient and ReflectionAgent read this at call time.
 // Updated at runtime via POST /settings/llm.
 
-let currentModel = process.env.LLM_MODEL ?? "deepseek/deepseek-chat-v3-0324";
+let currentModel = process.env.LLM_MODEL ?? "qwen/qwen-2.5-7b-instruct";
 
 export function getModel(): string           { return currentModel; }
 export function setModel(model: string): void { currentModel = model; }

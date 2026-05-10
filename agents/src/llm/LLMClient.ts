@@ -48,6 +48,26 @@ export interface DecisionCycle {
 
 // ─── LLMClient ────────────────────────────────────────────────────────────────
 
+const RETRY_DELAYS_MS = [60_000, 120_000, 300_000]; // backoff on 429: 1min, 2min, 5min
+
+async function callWithRetry<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      const is429 = err?.status === 429 || /429|rate.?limit/i.test(err?.message ?? "");
+      if (is429 && attempt < RETRY_DELAYS_MS.length) {
+        const delay = RETRY_DELAYS_MS[attempt];
+        console.warn(`[LLMClient] 429 rate limit — retrying in ${delay / 1000}s (attempt ${attempt + 1}/${RETRY_DELAYS_MS.length})`);
+        await new Promise(r => setTimeout(r, delay));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error("unreachable");
+}
+
 export class LLMClient {
   private client: OpenAI;
   private memory: ZeroGMemory;
@@ -74,7 +94,7 @@ export class LLMClient {
     const similar   = this.memory.getSimilar(queryCond, CONTEXT_LIMIT);
     const context   = buildContext(opps, summary, positions, similar);
 
-    const response = await this.client.chat.completions.create({
+    const response = await callWithRetry(() => this.client.chat.completions.create({
       model:           getModel(),
       messages: [
         { role: "system", content: PORTFOLIO_MANAGER_PROMPT },
@@ -82,7 +102,7 @@ export class LLMClient {
       ],
       response_format: { type: "json_object" },
       max_tokens:      800,
-    });
+    }));
 
     const raw    = response.choices[0]?.message?.content ?? "{}";
     const tokens = response.usage?.total_tokens ?? 0;
@@ -110,7 +130,7 @@ export class LLMClient {
         ? buildExitCritiqueContext(decision, opp, summary, positions, position, similar)
         : buildCritiqueContext(decision, opp, summary, positions, similar);
 
-      const response = await this.client.chat.completions.create({
+      const response = await callWithRetry(() => this.client.chat.completions.create({
         model:           getModel(),
         messages: [
           { role: "system", content: systemPrompt },
@@ -118,7 +138,7 @@ export class LLMClient {
         ],
         response_format: { type: "json_object" },
         max_tokens:      350,
-      });
+      }));
       return parseCritique(response.choices[0]?.message?.content ?? "{}");
     } catch {
       return { veto: false, confidence: 0, reasoning: "Critic unavailable — defaulting to approve" };

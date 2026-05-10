@@ -215,7 +215,7 @@ export function DecisionFeed({ apiUrl }: Props) {
 
       <div className="flex-shrink-0 pt-2 border-t border-gray-200 dark:border-gray-700 mt-2">
         <p className="text-xs text-gray-400 dark:text-gray-600">
-          Every 5 min · Seeker → Critic → Executor · DeepSeek V3
+          Every 15 min · Seeker → Critic → Executor · Qwen 2.5 7B
         </p>
       </div>
     </aside>

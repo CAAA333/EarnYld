@@ -52,7 +52,7 @@ const MIN_SWITCH_BENEFIT_PCT = 0.005;  // switch benefit must exceed 0.5% of pos
 const GAS_COST_USD_FALLBACK  = 1.00;   // fallback gas cost for unlisted chains
 const ENTRY_FEE_PCT        = 0.001;  // 0.1% simulated swap cost to enter
 const EXIT_FEE_PCT         = 0.001;  // 0.1% simulated swap cost to exit
-const CHECK_INTERVAL_MS       = 5 * 60_000;
+const CHECK_INTERVAL_MS       = 15 * 60_000;
 const CONFIDENCE_THRESHOLD    = 0.75;
 const DECISION_HISTORY_MAX    = 50;
 const PENDING_ACTION_TTL_MS   = 15 * 60_000; // pending actions expire after 15 min
@@ -201,7 +201,16 @@ export class PortfolioManager {
     if (process.env.ZEROG_COMPUTE_API_KEY) {
       this.llm      = new LLMClient(this.memory);
       this.llmReady = true;
-      console.log(`[Portfolio] LLM enabled — model: ${process.env.LLM_MODEL ?? "deepseek/deepseek-chat-v3-0324"}`);
+      console.log(`[Portfolio] LLM enabled — model: ${process.env.LLM_MODEL ?? "qwen/qwen-2.5-7b-instruct"}`);
+      // Seed decisions panel immediately so UI shows "starting" rather than empty
+      if (this.decisionHistory.length === 0) {
+        this.decisionHistory.push({
+          decisions: [{ action: "hold", confidence: 1, reasoning: "Agent starting — first LLM decision pending…" }],
+          reasoning: "Agent starting up",
+          timestamp: Date.now(),
+          rawTokens: 0,
+        });
+      }
     } else {
       console.log("[Portfolio] ZEROG_COMPUTE_API_KEY not set — running rule-based mode");
     }
@@ -253,6 +262,17 @@ export class PortfolioManager {
       } else {
         this.rebalance();
       }
+      const noLlmCycle: DecisionCycle = {
+        decisions: [{ action: "hold", confidence: 1, reasoning: "LLM not configured — rule-based fallback applied" }],
+        reasoning: `LLM not configured — rule-based ${trigger} executed`,
+        timestamp: Date.now(),
+        rawTokens: 0,
+      };
+      this.lastCycle = noLlmCycle;
+      this.decisionHistory.unshift(noLlmCycle);
+      if (this.decisionHistory.length > DECISION_HISTORY_MAX) {
+        this.decisionHistory.length = DECISION_HISTORY_MAX;
+      }
     }
     this.persistState();
   }
@@ -297,6 +317,19 @@ export class PortfolioManager {
       console.warn(`[Portfolio] LLM failed (${err.message}), falling back to rule-based`);
       if (trigger === "deploy") this.deploy();
       else                      this.rebalance();
+
+      // Record fallback so the UI decisions panel isn't empty
+      const fallbackCycle: DecisionCycle = {
+        decisions: [{ action: "hold", confidence: 1, reasoning: `LLM unavailable (${err.message}) — rule-based fallback applied` }],
+        reasoning: `LLM unavailable — rule-based ${trigger} executed`,
+        timestamp: Date.now(),
+        rawTokens: 0,
+      };
+      this.lastCycle = fallbackCycle;
+      this.decisionHistory.unshift(fallbackCycle);
+      if (this.decisionHistory.length > DECISION_HISTORY_MAX) {
+        this.decisionHistory.length = DECISION_HISTORY_MAX;
+      }
     }
   }
 
